@@ -1,0 +1,664 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Upload, FileText, User, Users, GraduationCap, 
+  Table, AlertCircle, Copy, Check, FileSpreadsheet, Globe
+} from 'lucide-react';
+
+export default function App() {
+  const [xlsxLoaded, setXlsxLoaded] = useState(false);
+  const [file, setFile] = useState(null);
+  const [data, setData] = useState(null);
+  const [activeTab, setActiveTab] = useState('基本情報');
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // SheetJS (XLSX) ライブラリの動的読み込み
+  useEffect(() => {
+    if (window.XLSX) {
+      setXlsxLoaded(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    script.async = true;
+    script.onload = () => setXlsxLoaded(true);
+    document.body.appendChild(script);
+
+    return () => {
+      if (document.body.contains(script)) {
+        document.body.removeChild(script);
+      }
+    };
+  }, []);
+
+  const handleDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = (e) => { e.preventDefault(); setIsDragging(false); };
+  const handleDrop = (e) => {
+    e.preventDefault(); setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) processFile(e.dataTransfer.files[0]);
+  };
+  const handleFileSelect = (e) => {
+    if (e.target.files && e.target.files[0]) processFile(e.target.files[0]);
+  };
+
+  const processFile = (selectedFile) => {
+    if (!selectedFile.name.endsWith('.xlsx')) {
+      setError("Excelファイル（.xlsx）を選択してください。");
+      return;
+    }
+    setFile(selectedFile);
+    setIsLoading(true);
+    setError(null);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const buffer = evt.target.result;
+        const workbook = window.XLSX.read(buffer, { type: 'array' });
+        
+        const sheets = {};
+        workbook.SheetNames.forEach(sheetName => {
+          sheets[sheetName] = window.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1 });
+        });
+        
+        const extracted = runExtraction(sheets);
+        setData({ sheets, extracted });
+        setActiveTab('基本情報');
+      } catch (err) {
+        console.error(err);
+        setError("ファイルの解析に失敗しました。正しい形式のExcelファイルか確認してください。");
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    reader.onerror = () => {
+      setError("ファイルの読み込み中にエラーが発生しました。");
+      setIsLoading(false);
+    };
+    reader.readAsArrayBuffer(selectedFile);
+  };
+
+  // --- 抽出ロジック（指定されたフォーマットに準拠） ---
+  const runExtraction = (sheets) => {
+    // ユーザー指定のデータ構造テンプレート
+    const result = {
+      "基本情報": {
+        "入学年月日": "",
+        "卒業年月日（又は卒業予定日": "",
+        "学科コース": "",
+        "正式氏名（日本語）": "",
+        "正式氏名（英字）": "",
+        "表示用　氏名（日本語）": "",
+        "氏名（フリガナ": "",
+        "COE交付申請が必要か不要か": "",
+        "（１）申請番号・審査結果": {
+          "在留資格": "",
+          "申請時期": "",
+          "申請番号": "",
+          "結果": "",
+          "交付／不交付日": ""
+        },
+        "（２）過去の申請": {
+          "回数": "",
+          "うち不交付": "",
+          "回数_2": ""
+        },
+        "（３）申請歴等の自己申告": "",
+        "（４）面接の有無": "",
+        "面接日": "",
+        "国籍・地域": "",
+        "性別": "",
+        "生年月日": "",
+        "出生地": "",
+        "配偶者の有無": "",
+        "職業": "",
+        "現住所": {
+          "郵便番号": "",
+          "都道府県": "",
+          "市区町村": "",
+          "町名丁目番地号等": ""
+        },
+        "電話番号": "",
+        "携帯電話番号": "",
+        "メールアドレス": "",
+        "旅券番号": "",
+        "旅券有効期限": "",
+        "入国予定年月日": "",
+        "入国年月日": "",
+        "上陸許可年月日": "",
+        "上陸予定港": "",
+        "査証申請予定地": "",
+        "過去の出入国歴": "",
+        "卒業後の予定": "",
+        "エージェント": ""
+      },
+      "学生情報": {
+        "小学校～最終学歴までの修学年数": "",
+        "何年": "",
+        "最終学歴（又は在学中の学校": {
+          "在席状況": "",
+          "学校名": "",
+          "卒業又は卒業見込み年月": "",
+          "卒業証書発行機関": "",
+          "中退時の学校名": ""
+        },
+        "経歴": [] // {始期, 終期, 経歴}
+      },
+      "日本語能力入国時": {
+        "試験日": "",
+        "試験名": "",
+        "級または点数": "",
+        "申請教育機関による申告": "",
+        "学習開始時期": ""
+      },
+      "日本語能力現在": {
+        "試験日": "",
+        "試験名": "",
+        "級または点数": "",
+        "日本語能力の参照枠の該当要件（その他）": "",
+        "試験受験番号": "",
+        "合格証明書番号・成績証明書番号": ""
+      },
+      "日本語教育を受けた教育機関": {
+        "機関名": "",
+        "住所": "",
+        "期間　いつからいつまで　※年月": "",
+        "学習時間": ""
+      },
+      "日本語学習歴": [], // {機関名, 期間}
+      "在留情報": {
+        "在留資格認定証明書番号": "",
+        "現に有する在留資格": "",
+        "在留期間　※年月": "",
+        "在留期間　満了日　※年月": "",
+        "在留カード番号": "",
+        "在留カード取得日　※年月日": ""
+      },
+      "保護者情報": {
+        "在日親族及び同居者": ""
+      },
+      "在日親族１": { "続柄": "", "氏名": "", "誕生日": "", "国籍・地域": "", "同居": "", "勤務先・通学先": "", "証明書番号": "" },
+      "在日親族２": { "続柄": "", "氏名": "", "誕生日": "", "国籍・地域": "", "同居": "", "勤務先・通学先": "", "証明書番号": "" },
+      "在日親族３": { "続柄": "", "氏名": "", "誕生日": "", "国籍・地域": "", "同居": "", "勤務先・通学先": "", "証明書番号": "" },
+      "在日親族４": { "続柄": "", "氏名": "", "誕生日": "", "国籍・地域": "", "同居": "", "勤務先・通学先": "", "証明書番号": "" },
+      "支弁者情報１": { "経費支弁者氏名": "", "住所": "", "電話番号": "", "職業(勤務先名)": "", "勤務先電話番号": "", "年収": "", "コメント（為替レートなど）": "", "申請者との関係": "" },
+      "支弁者情報２": { "経費支弁者氏名": "", "住所": "", "電話番号": "", "職業(勤務先名)": "", "勤務先電話番号": "", "年収": "", "コメント（為替レートなど）": "", "申請者との関係": "" }
+    };
+
+    // ヘルパー関数群
+    const globalFind = (keyword) => {
+      for (const sheetName in sheets) {
+        const sheetData = sheets[sheetName];
+        for (let r = 0; r < sheetData.length; r++) {
+          if (!sheetData[r]) continue;
+          for (let c = 0; c < sheetData[r].length; c++) {
+            if (sheetData[r][c] && typeof sheetData[r][c] === 'string') {
+              if (sheetData[r][c].replace(/\s/g, '').includes(keyword.replace(/\s/g, ''))) {
+                return { sheetName, r, c, data: sheetData };
+              }
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const getNext = (pos) => {
+      if (!pos) return '';
+      const { data, r, c } = pos;
+      for (let i = c + 1; i < data[r].length; i++) {
+        if (data[r][i] !== null && data[r][i] !== undefined && data[r][i] !== '') return String(data[r][i]).trim();
+      }
+      return '';
+    };
+
+    const extractNums = (pos) => {
+      if (!pos) return [];
+      const row = pos.data[pos.r];
+      const nums = [];
+      for (let i = pos.c + 1; i < row.length; i++) {
+        if (row[i]) {
+          const match = String(row[i]).match(/\d+/);
+          if (match) nums.push(match[0]);
+        }
+      }
+      return nums;
+    };
+
+    const extractDate = (pos) => {
+      const nums = extractNums(pos);
+      if (nums.length >= 3) return `${nums[0]}年${nums[1]}月${nums[2]}日`;
+      if (nums.length === 2) return `${nums[0]}年${nums[1]}月`;
+      if (nums.length === 1) return `${nums[0]}`;
+      return "";
+    };
+
+    const extractChecked = (pos) => {
+      if (!pos) return "";
+      const row = pos.data[pos.r];
+      let checkIndex = -1;
+      for (let i = 0; i < row.length; i++) {
+        if (row[i] === '☑' || row[i] === '■') { checkIndex = i; break; }
+      }
+      if (checkIndex !== -1) {
+        for (let j = checkIndex + 1; j < row.length; j++) {
+          if (row[j]) return String(row[j]).replace(/\n.*/, '').trim();
+        }
+      }
+      return "";
+    };
+
+    // --- データ抽出 ---
+    result["基本情報"]["正式氏名（英字）"] = getNext(globalFind("英字")) || getNext(globalFind("English"));
+    result["基本情報"]["正式氏名（日本語）"] = getNext(globalFind("漢字")) || getNext(globalFind("Chinese Character"));
+    result["基本情報"]["国籍・地域"] = getNext(globalFind("国籍"));
+    result["基本情報"]["電話番号"] = getNext(globalFind("電話番号"));
+    result["基本情報"]["職業"] = getNext(globalFind("職業"));
+    result["基本情報"]["生年月日"] = extractDate(globalFind("生年月日"));
+    result["基本情報"]["性別"] = extractChecked(globalFind("性別"));
+    result["基本情報"]["出生地"] = getNext(globalFind("出生地"));
+    
+    // 配偶者の有無
+    const maritalPos = globalFind("配偶者の有無");
+    if(maritalPos) {
+       const rowStr = maritalPos.data[maritalPos.r].join('');
+       if(rowStr.includes('☑') || rowStr.includes('■')) result["基本情報"]["配偶者の有無"] = extractChecked(maritalPos) || "記載あり";
+       else result["基本情報"]["配偶者の有無"] = getNext(maritalPos);
+    }
+
+    // 旅券
+    result["基本情報"]["旅券番号"] = getNext(globalFind("旅券番号")) || getNext(globalFind("番号"));
+    result["基本情報"]["旅券有効期限"] = extractDate(globalFind("有効期限"));
+
+    // 入学年月日
+    const admYear = getNext(globalFind("入学年"));
+    const admMonth = extractChecked(globalFind("入学月"));
+    result["基本情報"]["入学年月日"] = `${admYear ? admYear + '年' : ''} ${admMonth}`;
+
+    // 日本語教育・学習歴
+    const jpEduPos = globalFind("15日本語学習歴");
+    if (jpEduPos) {
+      const { data, r } = jpEduPos;
+      let startR = r + 2; // ヘッダーを飛ばす
+      for (let i = startR; i < Math.min(startR + 5, data.length); i++) {
+        if (!data[i] || data[i].length === 0) continue;
+        const cells = data[i].filter(c => c !== null && c !== undefined && c !== '').map(c => String(c).trim());
+        if (cells.length >= 2 && !cells.join('').includes('year')) {
+          result["日本語学習歴"].push({
+             "機関名": cells[0],
+             "期間": cells.slice(1).join(' ')
+          });
+          if (!result["日本語教育を受けた教育機関"]["機関名"]) {
+            result["日本語教育を受けた教育機関"]["機関名"] = cells[0];
+            result["日本語教育を受けた教育機関"]["住所"] = cells[1];
+          }
+        }
+      }
+    }
+    result["日本語教育を受けた教育機関"]["学習時間"] = getNext(globalFind("総学習時間"));
+
+    // 経歴 (14 経歴)
+    const historyPos = globalFind("14経歴");
+    if (historyPos) {
+      const { data, r } = historyPos;
+      let startR = r + 1;
+      for (let i = 1; i <= 5; i++) {
+        if (r + i < data.length && data[r + i].join('').includes('始期')) {
+          startR = r + i + 1;
+          if (startR < data.length && data[startR].join('').includes('Start')) startR++;
+          break;
+        }
+      }
+      for (let i = startR; i < data.length; i++) {
+        if (!data[i] || data[i].length === 0) continue;
+        const rowStr = data[i].join('').trim();
+        if (rowStr === '') continue;
+        if (/^\d{2}\s/.test(rowStr) || rowStr.includes('15')) break;
+
+        const cells = data[i].filter(c => c !== null && c !== undefined && c !== '').map(c => String(c).trim());
+        if (cells.length >= 2) {
+          result["学生情報"]["経歴"].push({
+            "始期": cells[0],
+            "終期": cells[1] || "",
+            "経歴": cells.slice(2).join(" ")
+          });
+        }
+      }
+    }
+
+    // 家族情報 (19 家族) -> 在日親族１〜４に割り当て
+    const familyPos = globalFind("19家族");
+    if (familyPos) {
+      const { data, r } = familyPos;
+      let startR = r + 1;
+      for (let i = 1; i <= 5; i++) {
+        if (r + i < data.length && data[r + i].join('').includes('年齢')) {
+          startR = r + i + 1;
+          if (startR < data.length && data[startR].join('').includes('Age')) startR++;
+          break;
+        }
+      }
+
+      let relIndex = 1;
+      for (let i = startR; i < data.length; i++) {
+        if (!data[i] || data[i].length === 0) continue;
+        const rowStr = data[i].join('').trim();
+        if (rowStr === '') continue;
+        if (/^\d{2}\s/.test(rowStr) || rowStr.includes('誓約')) break;
+
+        const cells = data[i].filter(c => c !== null && c !== undefined && c !== '').map(c => String(c).trim());
+        if (cells.length >= 2 && relIndex <= 4) {
+          const targetKey = `在日親族${['１','２','３','４'][relIndex-1]}`;
+          result[targetKey] = {
+            "続柄": cells[2] || "",
+            "氏名": cells[0] || "",
+            "誕生日": cells[1] || "", // 年齢が記載されている場合が多い
+            "国籍・地域": "",
+            "同居": "",
+            "勤務先・通学先": cells[3] || "",
+            "証明書番号": ""
+          };
+          relIndex++;
+        }
+      }
+    }
+
+    // 支弁者情報１
+    const relationshipG = getNext(globalFind("申請者との関係"));
+    let guarantorName = "";
+    const gNamePos1 = globalFind("経費支弁者（Guarantor）");
+    if(gNamePos1 && gNamePos1.data[gNamePos1.r + 1]) {
+        const row = gNamePos1.data[gNamePos1.r + 1];
+        for(let i=0; i<row.length; i++) {
+            if(row[i] && String(row[i]).includes("氏名")) {
+                for(let j=i+1; j<row.length; j++) {
+                    if(row[j]) { guarantorName = String(row[j]).trim(); break; }
+                }
+                break;
+            }
+        }
+    }
+    result["支弁者情報１"]["経費支弁者氏名"] = guarantorName;
+    result["支弁者情報１"]["申請者との関係"] = relationshipG;
+    result["支弁者情報１"]["住所"] = getNext(globalFind("現住所"));
+    result["支弁者情報１"]["職業(勤務先名)"] = getNext(globalFind("職業")); // 支弁書内の職業
+    result["支弁者情報１"]["電話番号"] = getNext(globalFind("電話番号"));
+
+    return result;
+  };
+
+  const handleCopyJSON = () => {
+    if (!data) return;
+    const textArea = document.createElement("textarea");
+    textArea.value = JSON.stringify(data.extracted, null, 2);
+    document.body.appendChild(textArea);
+    textArea.select();
+    try {
+      document.execCommand('copy');
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error('クリップボードへのコピーに失敗しました', err);
+    }
+    document.body.removeChild(textArea);
+  };
+
+  // --- 再帰的なオブジェクト表示コンポーネント ---
+  const SectionViewer = ({ dataObj }) => {
+    if (Array.isArray(dataObj)) {
+      if (dataObj.length === 0) return <p className="text-sm text-gray-400 italic py-2">データなし</p>;
+      return (
+        <div className="space-y-3 mt-2">
+          {dataObj.map((item, idx) => (
+            <div key={idx} className="p-3 bg-white rounded border border-gray-200 shadow-sm">
+               <SectionViewer dataObj={item} />
+            </div>
+          ))}
+        </div>
+      );
+    } else if (typeof dataObj === 'object' && dataObj !== null) {
+      return (
+        <div className="space-y-1">
+          {Object.entries(dataObj).map(([key, value]) => {
+             if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+                return (
+                   <div key={key} className="mt-4 mb-2 bg-gray-50 p-4 rounded-lg border border-gray-100">
+                     <h4 className="text-sm font-bold text-gray-700 border-b border-gray-200 pb-2 mb-3">{key}</h4>
+                     <SectionViewer dataObj={value} />
+                   </div>
+                );
+             }
+             if (Array.isArray(value)) {
+                return (
+                  <div key={key} className="mt-4 mb-2">
+                    <h4 className="text-sm font-bold text-gray-700 bg-gray-100 px-3 py-1 rounded inline-block mb-2">{key}</h4>
+                    <SectionViewer dataObj={value} />
+                  </div>
+                );
+             }
+             return (
+               <div key={key} className="flex flex-col sm:flex-row py-2 border-b border-gray-100 last:border-0 hover:bg-gray-50 px-2 rounded transition-colors">
+                 <span className="text-sm font-medium text-gray-500 sm:w-1/3 break-words">{key}</span>
+                 <span className="text-sm text-gray-900 font-semibold sm:w-2/3">
+                   {value || <span className="text-gray-300 font-normal italic">未入力</span>}
+                 </span>
+               </div>
+             );
+          })}
+        </div>
+      );
+    }
+    return <span className="text-sm">{String(dataObj)}</span>;
+  };
+
+  // タブの定義
+  const TABS = [
+    { id: '基本情報', icon: User, label: '基本情報' },
+    { id: '学生情報', icon: GraduationCap, label: '学生・経歴情報' },
+    { id: '日本語情報', icon: Globe, label: '日本語・在留情報' },
+    { id: '家族支弁者', icon: Users, label: '家族・支弁者情報' },
+    { id: 'raw', icon: Table, label: '生データプレビュー' },
+  ];
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-800 font-sans">
+      <header className="bg-white shadow-sm border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <FileSpreadsheet className="w-6 h-6 text-indigo-600" />
+            <h1 className="text-xl font-bold text-gray-900">留学生申請データ抽出ツール</h1>
+          </div>
+          <div className="text-sm text-gray-500 flex items-center">
+            {!xlsxLoaded && <span className="animate-pulse flex items-center"><div className="w-2 h-2 bg-yellow-400 rounded-full mr-2"></div>読込中...</span>}
+            {xlsxLoaded && <span className="flex items-center"><div className="w-2 h-2 bg-green-500 rounded-full mr-2"></div>準備完了</span>}
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {!data ? (
+          <div className="max-w-2xl mx-auto">
+            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
+              <div className="text-center mb-6">
+                <h2 className="text-2xl font-bold text-gray-800">エクセルファイルをアップロード</h2>
+                <p className="text-gray-500 mt-2">入力済みの雛形ファイル(.xlsx)を選択してデータを抽出します</p>
+              </div>
+
+              <div
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`relative border-2 border-dashed rounded-lg p-12 text-center transition-colors cursor-pointer ${
+                  isDragging ? 'border-indigo-500 bg-indigo-50' : 'border-gray-300 hover:border-indigo-400 bg-gray-50'
+                } ${isLoading ? 'opacity-50 pointer-events-none' : ''}`}
+              >
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  onChange={handleFileSelect}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  disabled={!xlsxLoaded || isLoading}
+                />
+                
+                {isLoading ? (
+                  <div className="flex flex-col items-center">
+                    <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600 mb-4"></div>
+                    <p className="text-indigo-600 font-medium">解析中...</p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center">
+                    <Upload className="w-12 h-12 text-gray-400 mb-4" />
+                    <p className="text-gray-700 font-medium text-lg">クリックまたはドラッグ＆ドロップ</p>
+                    <p className="text-gray-500 text-sm mt-2">.xlsx ファイルのみ対応</p>
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <div className="mt-4 p-4 bg-red-50 border border-red-200 rounded-md flex items-start">
+                  <AlertCircle className="w-5 h-5 text-red-500 mt-0.5 mr-3 flex-shrink-0" />
+                  <p className="text-red-700 text-sm">{error}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col lg:flex-row gap-6">
+            <div className="lg:w-64 flex-shrink-0">
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden sticky top-6">
+                <div className="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                  <span className="font-semibold text-gray-700 truncate" title={file.name}>{file.name}</span>
+                </div>
+                <nav className="p-2 space-y-1">
+                  {TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`w-full flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-colors ${
+                        activeTab === tab.id
+                          ? 'bg-indigo-50 text-indigo-700'
+                          : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                      }`}
+                    >
+                      <tab.icon className={`w-5 h-5 mr-3 ${activeTab === tab.id ? 'text-indigo-600' : 'text-gray-400'}`} />
+                      {tab.label}
+                    </button>
+                  ))}
+                </nav>
+                <div className="p-4 border-t border-gray-100">
+                  <button
+                    onClick={() => { setData(null); setFile(null); }}
+                    className="w-full py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50"
+                  >
+                    別のファイルを読み込む
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden min-h-[500px]">
+              <div className="p-6 flex justify-between items-center border-b border-gray-100 bg-white sticky top-0 z-10">
+                <h2 className="text-xl font-bold text-gray-800">
+                  {TABS.find(t => t.id === activeTab)?.label}
+                </h2>
+                
+                {activeTab !== 'raw' && (
+                  <button
+                    onClick={handleCopyJSON}
+                    className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-colors"
+                  >
+                    {copied ? <Check className="w-4 h-4 mr-2" /> : <Copy className="w-4 h-4 mr-2" />}
+                    {copied ? 'コピーしました' : '全データをJSONでコピー'}
+                  </button>
+                )}
+              </div>
+
+              <div className="p-6">
+                {activeTab === '基本情報' && (
+                  <SectionViewer dataObj={{ "基本情報": data.extracted["基本情報"] }} />
+                )}
+                {activeTab === '学生情報' && (
+                  <SectionViewer dataObj={{ "学生情報": data.extracted["学生情報"] }} />
+                )}
+                {activeTab === '日本語情報' && (
+                  <SectionViewer dataObj={{ 
+                    "日本語能力入国時": data.extracted["日本語能力入国時"],
+                    "日本語能力現在": data.extracted["日本語能力現在"],
+                    "日本語教育を受けた教育機関": data.extracted["日本語教育を受けた教育機関"],
+                    "日本語学習歴": data.extracted["日本語学習歴"],
+                    "在留情報": data.extracted["在留情報"]
+                  }} />
+                )}
+                {activeTab === '家族支弁者' && (
+                  <SectionViewer dataObj={{ 
+                    "保護者情報": data.extracted["保護者情報"],
+                    "在日親族１": data.extracted["在日親族１"],
+                    "在日親族２": data.extracted["在日親族２"],
+                    "在日親族３": data.extracted["在日親族３"],
+                    "在日親族４": data.extracted["在日親族４"],
+                    "支弁者情報１": data.extracted["支弁者情報１"],
+                    "支弁者情報２": data.extracted["支弁者情報２"]
+                  }} />
+                )}
+
+                {activeTab === 'raw' && (
+                  <RawDataPreview sheets={data.sheets} />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+// 生データプレビュー用のコンポーネント
+const RawDataPreview = ({ sheets }) => {
+  const sheetNames = Object.keys(sheets);
+  const [activeSheet, setActiveSheet] = useState(sheetNames[0]);
+
+  return (
+    <div>
+      <div className="flex border-b border-gray-200 mb-4 overflow-x-auto pb-1">
+        {sheetNames.map(name => (
+          <button
+            key={name}
+            onClick={() => setActiveSheet(name)}
+            className={`whitespace-nowrap py-2 px-4 border-b-2 font-medium text-sm ${
+              activeSheet === name
+                ? 'border-indigo-500 text-indigo-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      
+      <div className="overflow-auto max-h-[600px] border border-gray-200 rounded">
+        <table className="min-w-full divide-y divide-gray-200 text-xs">
+          <tbody className="bg-white divide-y divide-gray-100">
+            {sheets[activeSheet].map((row, rIdx) => {
+              if (!row || row.length === 0 || row.every(cell => cell === null || cell === undefined || cell === '')) {
+                return null;
+              }
+              return (
+                <tr key={rIdx} className="hover:bg-gray-50">
+                  <td className="bg-gray-100 text-gray-400 px-2 py-1 border-r text-center w-8 select-none">{rIdx + 1}</td>
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx} className="px-3 py-2 border-r border-gray-100 whitespace-nowrap max-w-xs truncate text-gray-700" title={String(cell || '')}>
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
